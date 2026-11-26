@@ -51,7 +51,78 @@ Lưu ý: log do app tự ghi (`logger.info(...)`) không hiện khi chạy `pyth
 
 ## Part 2: Docker
 
-_(Làm ở CP2)_
+### Exercise 2.1: Dockerfile questions
+
+1. Base image: `python:3.11`.
+2. Working directory: `/app`.
+3. `COPY requirements.txt` trước để tận dụng layer cache: nếu chỉ sửa code thì không phải `pip install` lại.
+4. `CMD` là lệnh mặc định, có thể bị ghi đè khi `docker run`. `ENTRYPOINT` là lệnh cố định, tham số của `docker run` chỉ được nối thêm vào.
+
+### Exercise 2.2: Build và run (develop)
+
+```text
+$ docker build -f 02-docker/develop/Dockerfile -t my-agent:develop .
+$ docker run -d --name cp2-dev -p 8000:8000 my-agent:develop
+
+$ curl -s -i http://localhost:8000/health
+HTTP/1.1 200 OK
+{"status":"ok","uptime_seconds":4.1,"container":true}
+
+$ curl -s -i -X POST "http://localhost:8000/ask?question=What%20is%20Docker%3F"
+HTTP/1.1 200 OK
+{"answer":"Container là cách đóng gói app để chạy ở mọi nơi. Build once, run anywhere!"}
+```
+
+Container develop chạy bằng user `root` (`docker exec cp2-dev whoami`).
+
+### Exercise 2.3: Image size comparison
+
+- Stage 1 (`builder`): cài `gcc`, `libpq-dev` và dependencies bằng `pip install --user`.
+- Stage 2 (`runtime`): chỉ copy package đã cài và code, chạy bằng user `appuser`, có HEALTHCHECK.
+- Nhỏ hơn vì dùng base `-slim` và công cụ build nằm lại ở stage 1, không đi vào image cuối.
+
+```text
+$ docker images my-agent
+IMAGE               ID             DISK USAGE   CONTENT SIZE
+my-agent:advanced   2e4199a16985        240MB         57.4MB
+my-agent:develop    b77eee938fd6       1.67GB          426MB
+```
+
+- Develop: 1.67 GB (426 MB content size)
+- Production: 240 MB (57.4 MB content size)
+- Difference: giảm khoảng 85.6% (theo DISK USAGE), 86.5% (theo CONTENT SIZE)
+
+### Exercise 2.4: Docker Compose stack
+
+Stack có 4 service trong mạng nội bộ `internal`: `nginx`, `agent`, `redis`, `qdrant`. Chỉ `nginx` publish cổng ra host (80, 443); `agent` gọi nội bộ qua `agent:8000`.
+
+```text
+Client ──▶ nginx :80 ──▶ agent :8000
+                           ├── redis  :6379
+                           └── qdrant :6333
+```
+
+```text
+$ docker compose -p k5-day14-docker ps
+agent    Up 8 seconds (healthy)    8000/tcp
+nginx    Up 8 seconds              0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp
+qdrant   Up 19 seconds (healthy)   6333-6334/tcp
+redis    Up 19 seconds (healthy)   6379/tcp
+
+$ curl -s -i http://localhost/health
+HTTP/1.1 200 OK
+Server: nginx
+{"status":"ok","uptime_seconds":7.6,"version":"2.0.0","timestamp":"2026-11-26T08:08:34.712102"}
+
+$ curl -s -i -X POST http://localhost/ask -H "Content-Type: application/json" -d '{"question": "Explain microservices"}'
+HTTP/1.1 200 OK
+Server: nginx
+{"answer":"Đây là câu trả lời từ AI agent (mock). Trong production, đây sẽ là response từ OpenAI/Anthropic."}
+```
+
+Gọi thẳng cổng 8000 của agent từ máy host không kết nối được vì agent không publish cổng. Compose ghi "2 replicas" nhưng thực tế chỉ có 1 container agent, và `main.py` chưa dùng Redis hay Qdrant.
+
+---
 
 ## Part 3: Cloud Deployment
 
@@ -76,3 +147,5 @@ _(Làm ở CP5, dán phần "Checklist Deliverable")_
 | 1 | Đọc repo, liệt kê việc cần làm cho lab | Danh sách việc và file `TASKS_DAY14.xlsx` | Đối chiếu với `CHECKPOINTS.md`, `RUBRIC.md` |
 | 2 | Cài Ubuntu/WSL2, Python 3.11, tích hợp Docker | Các lệnh cài đặt; AI chạy `wsl --install`, cài `uv` từ PyPI và Python 3.11 | Tự tạo user Ubuntu, bật tích hợp Docker Desktop; kiểm tra `os.name`=`posix`, `docker run hello-world` |
 | 3 | Làm CP1 (Part 1) | AI chạy bản develop và production trong Ubuntu, soạn bảng so sánh theo số dòng code | Cần tự đọc lại `develop/app.py` và `production/app.py` để xác nhận số dòng, và có thể giải thích từng mục khi Lab Coach hỏi |
+| 4 | Làm CP2 (Part 2): build, chạy, đo image, chạy compose stack | AI chạy `docker build/run/compose` trong Ubuntu, soạn câu trả lời 2.1–2.4 và sơ đồ | Cần tự chạy lại `docker images` để đối chiếu số MB, và tự giải thích được multi-stage cùng sơ đồ khi Lab Coach hỏi |
+| 5 | Viết lại Part 1–2 cho ngắn gọn, đúng định dạng đáp án | AI rút gọn, bỏ phần giảng giải | Cần đọc lại và sửa lời theo cách mình nói được |
