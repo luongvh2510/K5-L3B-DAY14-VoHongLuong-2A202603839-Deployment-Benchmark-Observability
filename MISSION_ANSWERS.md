@@ -126,7 +126,59 @@ Gọi thẳng cổng 8000 của agent từ máy host không kết nối được
 
 ## Part 3: Cloud Deployment
 
-_(Làm ở CP6)_
+### Exercise 3.1: Railway deployment
+
+- URL: https://agent-production-3446d58f.up.railway.app
+- Screenshot: [dashboard](screenshots/dashboard.png), [running](screenshots/running.png), [test](screenshots/test.png)
+- Deploy agent Part 6 (`06-lab-complete/`), không deploy app mẫu của `03-cloud-deployment/`.
+
+Các bước đã chạy:
+
+```text
+railway init --name day14-agent         # tạo project
+railway add --database redis            # thêm Redis
+railway add --service agent             # tạo service cho agent
+railway variable set ...                # AGENT_API_KEY, REDIS_URL, ENVIRONMENT, RATE_LIMIT_PER_MINUTE, DAILY_BUDGET_USD
+railway up --service agent              # build từ Dockerfile
+railway domain --service agent          # lấy URL public
+```
+
+`REDIS_URL` của agent tham chiếu tới service Redis trong project (`${{Redis.REDIS_URL}}`), `AGENT_API_KEY` là chuỗi ngẫu nhiên đặt trên Railway, không có trong code.
+
+Kết quả 4 lệnh tự kiểm:
+
+| Lệnh | Kết quả |
+|---|---|
+| `GET /health` | 200 |
+| `GET /ready` | 200 |
+| `POST /ask` không có key | 401 |
+| `POST /ask` có key | 200 |
+
+12 request liên tiếp có key: 9 request 200 rồi 429 (giới hạn 10/phút, đếm trong Redis). `python check_production_ready.py --public-url <URL>` vẫn báo PASS 12/12.
+
+Lỗi gặp khi deploy: lần đầu `POST /ask` có key trả 500. Log Railway cho thấy `TypeError: comparing strings with non-ASCII characters is not supported` ở `secrets.compare_digest`, do giá trị `AGENT_API_KEY` đặt trên Railway bị sai mã hóa lúc truyền từ PowerShell. Đã đặt lại biến (kiểm tra: 48 ký tự hex) và sửa `app/auth.py` để so sánh theo bytes, nên header có ký tự không phải ASCII trả 401 thay vì 500.
+
+### Exercise 3.2: So sánh `railway.toml` với `render.yaml`
+
+| | `railway.toml` | `render.yaml` |
+|---|---|---|
+| Build | `builder = "NIXPACKS"` (hoặc `DOCKERFILE`) | `runtime: python` + `buildCommand` (Render cũng hỗ trợ `docker`) |
+| Lệnh chạy | `startCommand` | `startCommand` |
+| Health check | `healthcheckPath = "/health"` | `healthCheckPath: /health` |
+| Restart | `restartPolicyType`, `restartPolicyMaxRetries` | Render tự quản lý |
+| Biến môi trường / secret | Không khai báo giá trị trong file, đặt bằng CLI hoặc dashboard | Khai báo trong file: `value`, `sync: false` (nhập tay), `generateValue: true` (tự sinh) |
+| Redis | Thêm riêng bằng `railway add --database redis` | Khai báo ngay trong file bằng `type: redis` |
+| Region, gói, auto deploy | Không có trong file | `region`, `plan`, `autoDeploy` |
+| Cách deploy | CLI: `railway up` | Push GitHub rồi tạo Blueprint trên dashboard |
+
+Khác biệt chính: `render.yaml` mô tả cả hạ tầng (service, Redis, secret) trong một file (Infrastructure as Code), còn `railway.toml` chỉ cấu hình build và deploy của một service, phần còn lại thiết lập qua CLI hoặc dashboard.
+
+### Exercise 3.3: Cloud Run CI/CD
+
+- `cloudbuild.yaml` có 4 bước chạy tuần tự khi push lên `main`: chạy test (`pytest`), build image Docker gắn tag theo `COMMIT_SHA` và `latest` (có `--cache-from`), push lên Container Registry, rồi `gcloud run deploy`.
+- Bước deploy đặt region `asia-southeast1`, 1 đến 10 instance, 512Mi RAM, và lấy `OPENAI_API_KEY` từ Secret Manager.
+- `service.yaml` định nghĩa service Cloud Run dưới dạng IaC: scale 1–10 instance, tối đa 80 request đồng thời mỗi instance, giới hạn CPU/RAM, secret qua `secretKeyRef`, `livenessProbe` gọi `/health` và `startupProbe` gọi `/ready`.
+- `minScale: 1` giữ một instance luôn chạy để tránh cold start.
 
 ## Part 4: API Security
 
@@ -379,3 +431,4 @@ Khi Redis lỗi, `/ask` trả 503 (từ chối thay vì bỏ qua giới hạn).
 | 6 | Làm CP3 (Part 4): chạy API key, JWT, rate limit, đọc cost guard | AI chạy các lệnh curl trong Ubuntu, soạn câu trả lời 4.1–4.4 | Cần tự chạy lại vòng lặp curl để thấy 429, và tự giải thích được luồng JWT và vì sao cần Redis khi scale |
 | 7 | Làm CP4 (Part 5): chạy health check, graceful shutdown, đọc code stateless | AI chạy develop app và compose stack 3 instance trong Ubuntu, soạn câu trả lời 5.1–5.5 (5.4–5.5 chạy lại sau khi đăng nhập Docker Hub vì bị giới hạn 429) | Cần tự chạy lại thử nghiệm SIGTERM và giải thích được vì sao state phải ở Redis |
 | 8 | Làm CP5 (Part 6): viết code `app/`, Dockerfile, compose, `.dockerignore`, `.env.example`, `railway.toml` cho bản khung TODO | AI viết code và chạy `check_production_ready.py` trong Ubuntu đến khi PASS 12/12; AI cũng tìm ra nguyên nhân log không hiện ở Part 1 | Cần tự đọc và giải thích được từng file trong `06-lab-complete/app/` (Lab Coach sẽ hỏi), tự chạy lại checker và `docker compose up` |
+| 9 | Làm CP6 (Part 3): deploy agent Part 6 lên Railway | AI chạy `railway init/add/variable set/up/domain`, kiểm tra 4 lệnh trên URL public, sửa lỗi 500 ở `app/auth.py`, soạn Part 3 và `DEPLOYMENT.md` | Tự đăng nhập Railway CLI, tự chụp ảnh vào `screenshots/`, đọc lại cấu hình Railway trên dashboard và giải thích được lỗi 500 đã gặp |
