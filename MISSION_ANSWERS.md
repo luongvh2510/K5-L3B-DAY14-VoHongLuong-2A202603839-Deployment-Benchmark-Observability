@@ -260,7 +260,9 @@ $ curl -s http://localhost:8000/me/usage -H "Authorization: Bearer <MASKED>"
 {"user_id":"student","date":"2026-11-26","requests":10,"input_tokens":40,"output_tokens":292,"cost_usd":0.000181,"budget_usd":1.0,"budget_remaining_usd":0.999819,"budget_used_pct":0.0}
 ```
 
-Hạn chế: dữ liệu nằm trong RAM nên mất khi restart và mỗi worker đếm riêng. Cách khắc phục: lưu tổng chi phí trong Redis bằng `INCRBYFLOAT` với key theo ngày và `EXPIRE`.
+Hạn chế: dữ liệu nằm trong RAM nên mất khi restart và mỗi worker đếm riêng.
+
+Cài đặt bằng Redis ở Part 6 (`06-lab-complete/app/cost_guard.py`): `record_cost` tính chi phí theo giá mỗi 1K token rồi cộng vào key `cost:<ngày UTC>` bằng `INCRBYFLOAT` (key hết hạn sau 2 ngày); `check_budget` đọc tổng chi phí trong ngày và trả 402 khi tổng ≥ `DAILY_BUDGET_USD`. Mọi worker và instance dùng chung một tổng, không mất khi restart. Kiểm tra: `check_production_ready.py` với `DAILY_BUDGET_USD=0.000001` trả 402 ở request thứ 1.
 
 ## Part 5: Scaling & Reliability
 
@@ -431,5 +433,5 @@ Khi Redis lỗi, `/ask` trả 503 (từ chối thay vì bỏ qua giới hạn).
 | 6 | Làm CP4 (Part 5): chạy health check, graceful shutdown, đọc code stateless | AI chạy develop app và compose stack 3 instance trong Ubuntu | Tự chạy lại thử nghiệm SIGTERM và soạn câu trả lời 5.1–5.5 |
 | 7 | Làm CP5 (Part 6): viết code `app/`, Dockerfile, compose, `.dockerignore`, `.env.example`, `railway.toml` cho bản khung TODO | AI viết code và chạy `check_production_ready.py` trong Ubuntu đến khi PASS 12/12; AI cũng tìm ra nguyên nhân log không hiện ở Part 1 | Tự đọc và giải thích được từng file trong `06-lab-complete/app/`, tự chạy lại checker và `docker compose up` |
 | 8 | Làm CP6 (Part 3): deploy agent Part 6 lên Railway | AI chạy `railway init/add/variable set/up/domain`, kiểm tra 4 lệnh trên URL public, sửa lỗi 500 ở `app/auth.py`, soạn Part 3 và `DEPLOYMENT.md` | Tự đăng nhập Railway CLI, tự chụp ảnh vào `screenshots/`, đọc lại cấu hình Railway trên dashboard và giải thích được lỗi 500 đã gặp |
-| 9 | Làm CP7 (Part 7 bước 1): chạy v1/v2, load test, eval, sửa KNOWLEDGE_BASE, viết `BENCHMARK_REPORT.md` và job CI | AI chạy các lệnh trong Ubuntu, thêm metric `agent_question_length_chars`, thêm 2 tài liệu vào KB, viết `.github/workflows/eval.yml`; | Tự chạy lại load test và eval, và giải thích được vì sao p95 và p99 phản ánh tail latency tốt hơn avg |
+| 9 | Làm CP7 (Part 7 bước 1): chạy v1/v2, load test, eval, sửa KNOWLEDGE_BASE, viết `BENCHMARK_REPORT.md` và job CI | AI chạy các lệnh trong Ubuntu, thêm metric `agent_question_length_chars`, thêm 2 tài liệu vào KB, viết `.github/workflows/eval.yml` | Tự chạy lại load test và eval, và giải thích được vì sao p95 và p99 phản ánh tail latency tốt hơn avg |
 | 10 | Làm CP8 (Part 7 bước 2): bật stack Docker, chạy thí nghiệm A đến E, benchmark scale, trace, viết `BENCHMARK_REPORT.md` mục 4 đến 6 | AI chạy các lệnh và đo thời gian alert firing bằng API của Prometheus, lấy trace qua API của Jaeger, sửa `production/Dockerfile` | Tự chụp 4 ảnh, viết báo cáo, tự mở Grafana/Jaeger/Prometheus, và giải thích được vì sao scale không làm p95 giảm và vì sao 504 không hiện trên metric của agent |

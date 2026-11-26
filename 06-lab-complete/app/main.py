@@ -66,7 +66,7 @@ async def lifespan(app: FastAPI):
     log("startup", environment=settings.environment, port=settings.port)
     yield
     app.state.shutting_down = True
-    log("shutdown")
+    log("graceful_shutdown")
 
 
 app = FastAPI(title="Production AI Agent", lifespan=lifespan)
