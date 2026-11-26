@@ -1,7 +1,28 @@
-# ============================================================
-# TODO (tiêu chí 3): liệt kê những gì KHÔNG được đưa vào Docker image
-#   • secrets: .env, .env.*  (nhưng giữ lại .env.example)
-#   • Python cache: __pycache__/, *.pyc
-#   • virtualenv: venv/, .venv/
-#   • .git/, tài liệu, thư mục benchmark-observability/ (Part 7)...
-# ============================================================
+# Không đưa những thứ này vào Docker image
+
+# Secrets (giữ lại .env.example)
+.env
+.env.*
+!.env.example
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Git, IDE
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# Không cần khi chạy
+benchmark-observability/
+check_production_ready.py
+README.md
+docker-compose.yml

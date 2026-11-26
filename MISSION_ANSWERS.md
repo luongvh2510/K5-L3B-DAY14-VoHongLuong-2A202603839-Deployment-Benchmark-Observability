@@ -304,7 +304,68 @@ Total messages: 10
 
 ## Part 6: Output `check_production_ready.py`
 
-_(Làm ở CP5, dán phần "Checklist Deliverable")_
+Chạy trong Ubuntu (WSL2), Python 3.11.18 (`os.name` = `posix`), Docker 29.7.2, lệnh đầy đủ (không `--skip-docker`):
+
+```text
+$ python check_production_ready.py
+
+================================================================
+  📋 Checklist Deliverable
+     ✅ Dockerfile (multi-stage, < 500 MB)
+     ✅ docker-compose.yml (agent + redis)
+     ✅ .dockerignore
+     ✅ Health check endpoint (GET /health)
+     ✅ Readiness endpoint (GET /ready)
+     ✅ API Key authentication
+     ✅ Rate limiting
+     ✅ Cost guard
+     ✅ Config từ environment variables
+     ✅ Structured logging
+     ✅ Graceful shutdown
+     ✅ Public URL ready (Railway / Render config)
+----------------------------------------------------------------
+  Result: 12/12 tiêu chí đạt · 41/41 checks passed
+  🎉 PASS 12/12 — PRODUCTION READY! Deploy nào!
+================================================================
+```
+
+Một số chi tiết từ output đầy đủ: image 63 MB (build 20s), rate limit trả 429 sau đúng 5 request (`RATE_LIMIT_PER_MINUTE=5`) và vẫn bị 429 sau khi restart agent, `docker stop` thoát với exit code 0 trong 0.8s.
+
+### Kiểm tra thêm bằng `docker compose up`
+
+```text
+$ docker compose up -d --build
+agent    Up 6 seconds (healthy)    0.0.0.0:8000->8000/tcp
+redis    Up 16 seconds (healthy)   6379/tcp
+
+GET  /health                          → 200 {"status":"ok"}
+GET  /ready                           → 200 {"status":"ready"}
+POST /ask (không có key)              → 401
+POST /ask (có key)                    → 200
+POST /ask {"invalid":"data"}          → 422 (thiếu trường question)
+POST /ask {"question":"   "}          → 422
+POST /ask JSON hỏng                   → 422
+POST /ask question dài 2001 ký tự     → 422
+12 request liên tiếp (limit 10/phút)  → 200 ×9, 429 ×3
+```
+
+Lỗi đầu vào trả mã 4xx kèm `detail` rõ ràng, không có stack trace. Lỗi không lường trước trả `500 {"detail":"Internal server error"}` và chi tiết chỉ ghi vào log.
+
+### Ghi chú cài đặt
+
+| File | Cách làm |
+|---|---|
+| `app/config.py` | Đọc `PORT`, `ENVIRONMENT`, `LOG_LEVEL`, `AGENT_API_KEY`, `REDIS_URL`, `RATE_LIMIT_PER_MINUTE`, `DAILY_BUDGET_USD` bằng `os.getenv` |
+| `app/auth.py` | `APIKeyHeader(auto_error=False)`, so khớp bằng `secrets.compare_digest`, thiếu/sai key → 401; chưa đặt `AGENT_API_KEY` thì từ chối mọi request |
+| `app/rate_limiter.py` | Sliding window bằng sorted set trong Redis, chạy trong một Lua script để atomic giữa các worker; key Redis dùng hash của API key; vượt giới hạn → 429 kèm `Retry-After` |
+| `app/cost_guard.py` | Tổng chi phí theo ngày (UTC) cộng bằng `INCRBYFLOAT`, `check_budget` trả 402 khi tổng ≥ `DAILY_BUDGET_USD` |
+| `app/redis_client.py` | Client tạo lười, không ping lúc import; `redis_healthy()` dùng cho `/ready` |
+| `app/main.py` | `/health` không đụng Redis, `/ready` trả 503 khi Redis mất; `JsonFormatter` cho log; graceful shutdown dựa vào `lifespan` của uvicorn, không tự đăng ký handler SIGTERM |
+| `Dockerfile` | 2 stage (virtualenv ở builder), `python:3.11-slim`, user `appuser`, `HEALTHCHECK`, `exec uvicorn ... --port ${PORT:-8000} --workers 2` |
+
+Khi Redis lỗi, `/ask` trả 503 (từ chối thay vì bỏ qua giới hạn).
+
+---
 
 ## AI log
 
@@ -317,3 +378,4 @@ _(Làm ở CP5, dán phần "Checklist Deliverable")_
 | 5 | Viết lại Part 1–2 cho ngắn gọn, đúng định dạng đáp án | AI rút gọn, bỏ phần giảng giải | Cần đọc lại và sửa lời theo cách mình nói được |
 | 6 | Làm CP3 (Part 4): chạy API key, JWT, rate limit, đọc cost guard | AI chạy các lệnh curl trong Ubuntu, soạn câu trả lời 4.1–4.4 | Cần tự chạy lại vòng lặp curl để thấy 429, và tự giải thích được luồng JWT và vì sao cần Redis khi scale |
 | 7 | Làm CP4 (Part 5): chạy health check, graceful shutdown, đọc code stateless | AI chạy develop app và compose stack 3 instance trong Ubuntu, soạn câu trả lời 5.1–5.5 (5.4–5.5 chạy lại sau khi đăng nhập Docker Hub vì bị giới hạn 429) | Cần tự chạy lại thử nghiệm SIGTERM và giải thích được vì sao state phải ở Redis |
+| 8 | Làm CP5 (Part 6): viết code `app/`, Dockerfile, compose, `.dockerignore`, `.env.example`, `railway.toml` cho bản khung TODO | AI viết code và chạy `check_production_ready.py` trong Ubuntu đến khi PASS 12/12; AI cũng tìm ra nguyên nhân log không hiện ở Part 1 | Cần tự đọc và giải thích được từng file trong `06-lab-complete/app/` (Lab Coach sẽ hỏi), tự chạy lại checker và `docker compose up` |
