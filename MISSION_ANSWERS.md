@@ -212,7 +212,95 @@ Hạn chế: dữ liệu nằm trong RAM nên mất khi restart và mỗi worker
 
 ## Part 5: Scaling & Reliability
 
-_(Làm ở CP4)_
+### Exercise 5.1: Health checks
+
+- `/health` (liveness): trả 200 khi process còn chạy, kèm uptime và trạng thái bộ nhớ. Nền tảng gọi để biết có cần restart container không.
+- `/ready` (readiness): trả 503 khi chưa sẵn sàng hoặc đang shutdown (`_is_ready = False`). Load balancer dùng để quyết định có gửi traffic vào instance này không. Bản production (`production/app.py` dòng 208) còn ping Redis, Redis lỗi thì trả 503.
+
+```text
+$ curl -s http://localhost:8000/health
+{"status":"ok","uptime_seconds":3.2,"version":"1.0.0","environment":"development","timestamp":"2026-11-26T08:28:38.939790+00:00","checks":{"memory":{"status":"ok","used_percent":13.9}}}
+
+$ curl -s http://localhost:8000/ready
+{"ready":true,"in_flight_requests":1}
+```
+
+### Exercise 5.2: Graceful shutdown
+
+Cách `develop/app.py` làm: khi nhận SIGTERM, uvicorn ngừng nhận kết nối mới và chờ request đang chạy; `lifespan` đặt `_is_ready = False`, chờ `_in_flight_requests` về 0 (tối đa 30 giây) rồi mới thoát (dòng 54–66).
+
+Thử nghiệm: gửi 2 request song song rồi `kill -TERM` sau 0.5 giây.
+
+```text
+SIGTERM sent to PID 2036 at +0.5s
+request B: HTTP 200 after 6.058592s
+request A: HTTP 200 after 6.058914s
+process exited
+
+INFO:     Shutting down
+INFO:     127.0.0.1:47462 - "POST /ask?question=hello HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47472 - "POST /ask?question=hello HTTP/1.1" 200 OK
+INFO:     Waiting for application shutdown.
+... INFO 🔄 Graceful shutdown initiated...
+... INFO ✅ Shutdown complete
+INFO:     Finished server process [2036]
+```
+
+Cả 2 request đều trả 200, process thoát sau khi chúng xong, và request mới sau đó bị từ chối kết nối. Hai request mất 6 giây thay vì 3 giây vì `ask()` gọi `time.sleep(3)` bên trong `async def`, nên chặn event loop và hai request chạy lần lượt.
+
+### Exercise 5.3: Stateless design
+
+- Bản production không giữ session trong RAM. Hội thoại lưu trong Redis với key `session:{session_id}`, TTL 3600 giây, tối đa 20 message (`save_session`, `load_session`, `append_to_history`, `production/app.py` dòng 59–90).
+- Nếu lưu trong biến của process thì khi chạy nhiều instance, request sau tới instance khác sẽ không thấy session. Lưu trong Redis thì instance nào cũng đọc được.
+- Khi không kết nối được Redis, code rơi về dict trong RAM (dòng 42–45) và tự cảnh báo "not scalable".
+
+### Exercise 5.4: Load balancing (3 instance)
+
+Chạy `docker compose -p k5-day14-scaling up -d --build --scale agent=3` (Nginx cổng 8080, endpoint `POST /chat`).
+
+```text
+$ docker compose -p k5-day14-scaling ps
+k5-day14-scaling-agent-1   agent   Up 19 seconds (healthy)   8000/tcp
+k5-day14-scaling-agent-2   agent   Up 18 seconds (healthy)   8000/tcp
+k5-day14-scaling-agent-3   agent   Up 19 seconds (healthy)   8000/tcp
+k5-day14-scaling-nginx-1   nginx   Up 18 seconds             0.0.0.0:8080->80/tcp
+k5-day14-scaling-redis-1   redis   Up 29 seconds (healthy)   6379/tcp
+```
+
+Cả 3 instance đều báo `Storage: Redis ✅`. Gửi 9 request song song qua Nginx, mỗi instance nhận 3 request:
+
+```text
+      3 instance-1d86ff redis
+      3 instance-83ae83 redis
+      3 instance-c2d992 redis
+```
+
+Dừng thử một instance (`docker stop` container `agent-1`) rồi gửi 6 request: cả 6 đều trả `HTTP 200`. Nginx chuyển sang instance khác nhờ `proxy_next_upstream` (`nginx.conf` dòng 23–24).
+
+### Exercise 5.5: Test stateless
+
+```text
+$ python test_stateless.py
+Session ID: 9c313b69-86b0-4d72-bdbd-bec736f90440
+
+Request 1: [instance-83ae83]
+Request 2: [instance-1d86ff]
+Request 3: [instance-c2d992]
+Request 4: [instance-83ae83]
+Request 5: [instance-1d86ff]
+
+Total requests: 5
+Instances used: {'instance-c2d992', 'instance-83ae83', 'instance-1d86ff'}
+✅ All requests served despite different instances!
+
+--- Conversation History ---
+Total messages: 10
+✅ Session history preserved across all instances via Redis!
+```
+
+5 request cùng một session được 3 instance khác nhau xử lý, nhưng history đọc lại đủ 10 message (5 câu hỏi và 5 câu trả lời) vì được lưu trong Redis chứ không nằm trong RAM của từng instance. Đã dọn stack bằng `docker compose -p k5-day14-scaling down`.
+
+---
 
 ## Part 6: Output `check_production_ready.py`
 
@@ -228,3 +316,4 @@ _(Làm ở CP5, dán phần "Checklist Deliverable")_
 | 4 | Làm CP2 (Part 2): build, chạy, đo image, chạy compose stack | AI chạy `docker build/run/compose` trong Ubuntu, soạn câu trả lời 2.1–2.4 và sơ đồ | Cần tự chạy lại `docker images` để đối chiếu số MB, và tự giải thích được multi-stage cùng sơ đồ khi Lab Coach hỏi |
 | 5 | Viết lại Part 1–2 cho ngắn gọn, đúng định dạng đáp án | AI rút gọn, bỏ phần giảng giải | Cần đọc lại và sửa lời theo cách mình nói được |
 | 6 | Làm CP3 (Part 4): chạy API key, JWT, rate limit, đọc cost guard | AI chạy các lệnh curl trong Ubuntu, soạn câu trả lời 4.1–4.4 | Cần tự chạy lại vòng lặp curl để thấy 429, và tự giải thích được luồng JWT và vì sao cần Redis khi scale |
+| 7 | Làm CP4 (Part 5): chạy health check, graceful shutdown, đọc code stateless | AI chạy develop app và compose stack 3 instance trong Ubuntu, soạn câu trả lời 5.1–5.5 (5.4–5.5 chạy lại sau khi đăng nhập Docker Hub vì bị giới hạn 429) | Cần tự chạy lại thử nghiệm SIGTERM và giải thích được vì sao state phải ở Redis |
