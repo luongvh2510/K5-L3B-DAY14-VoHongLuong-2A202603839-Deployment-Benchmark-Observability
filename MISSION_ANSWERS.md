@@ -45,7 +45,7 @@ App chạy được nhưng lộ key trong log và không có health check.
 | Shutdown | Đột ngột | `lifespan` và handler SIGTERM (dòng 39–67, 180–189) | Request đang chạy được xử lý xong trước khi tắt |
 | Host / Port | `localhost`, `8000` cố định | `0.0.0.0`, `PORT` từ env | Container phải bind `0.0.0.0`; Railway/Render cấp port qua env |
 
-Lưu ý: log do app tự ghi (`logger.info(...)`) không hiện khi chạy `python app.py`. Nguyên nhân: `config.py` gọi `logging.warning(...)` ngay khi import, làm root logger được cấu hình mặc định ở mức WARNING trước khi `logging.basicConfig(level=INFO)` trong `app.py` chạy, nên `basicConfig` không có tác dụng (đã kiểm tra: sau import vẫn là WARNING). Ngoài ra định dạng ở dòng 30 lồng `json.dumps` trong chuỗi `"msg"` nên không phải JSON hợp lệ. Part 6 tự viết `JsonFormatter` và cấu hình logging chủ động.
+Ghi chú: log do app tự ghi không hiện khi chạy `python app.py`, vì `config.py` gọi `logging.warning()` lúc import nên root logger đã ở mức WARNING trước khi `logging.basicConfig(level=INFO)` chạy. Định dạng log ở dòng 30 lồng `json.dumps` trong `"msg"` nên không phải JSON hợp lệ.
 
 ---
 
@@ -130,7 +130,7 @@ Gọi thẳng cổng 8000 của agent từ máy host không kết nối được
 
 - URL: https://agent-production-3446d58f.up.railway.app
 - Screenshot: [dashboard](screenshots/dashboard.png), [running](screenshots/running.png), [test](screenshots/test.png)
-- Deploy agent Part 6 (`06-lab-complete/`), không deploy app mẫu của `03-cloud-deployment/`.
+- Ứng dụng deploy: agent Part 6 (`06-lab-complete/`).
 
 Các bước đã chạy:
 
@@ -156,7 +156,7 @@ Kết quả 4 lệnh tự kiểm:
 
 12 request liên tiếp có key: 9 request 200 rồi 429 (giới hạn 10/phút, đếm trong Redis). `python check_production_ready.py --public-url <URL>` vẫn báo PASS 12/12.
 
-Lỗi gặp khi deploy: lần đầu `POST /ask` có key trả 500. Log Railway cho thấy `TypeError: comparing strings with non-ASCII characters is not supported` ở `secrets.compare_digest`, do giá trị `AGENT_API_KEY` đặt trên Railway bị sai mã hóa lúc truyền từ PowerShell. Đã đặt lại biến (kiểm tra: 48 ký tự hex) và sửa `app/auth.py` để so sánh theo bytes, nên header có ký tự không phải ASCII trả 401 thay vì 500.
+Sự cố khi deploy: lần đầu `POST /ask` có key trả 500 (`TypeError: comparing strings with non-ASCII characters is not supported` tại `secrets.compare_digest`) do giá trị `AGENT_API_KEY` lưu trên Railway chứa ký tự không phải ASCII. Đã đặt lại biến và sửa `app/auth.py` để so sánh theo bytes; header không phải ASCII giờ trả 401.
 
 ### Exercise 3.2: So sánh `railway.toml` với `render.yaml`
 
@@ -298,7 +298,7 @@ INFO:     Waiting for application shutdown.
 INFO:     Finished server process [2036]
 ```
 
-Cả 2 request đều trả 200, process thoát sau khi chúng xong, và request mới sau đó bị từ chối kết nối. Hai request mất 6 giây thay vì 3 giây vì `ask()` gọi `time.sleep(3)` bên trong `async def`, nên chặn event loop và hai request chạy lần lượt.
+Cả 2 request trả 200, process thoát sau khi xử lý xong, request mới sau đó bị từ chối kết nối. Mỗi request mất 6 giây thay vì 3 giây vì `ask()` gọi `time.sleep(3)` trong `async def`, chặn event loop nên hai request chạy tuần tự.
 
 ### Exercise 5.3: Stateless design
 
@@ -350,7 +350,7 @@ Total messages: 10
 ✅ Session history preserved across all instances via Redis!
 ```
 
-5 request cùng một session được 3 instance khác nhau xử lý, nhưng history đọc lại đủ 10 message (5 câu hỏi và 5 câu trả lời) vì được lưu trong Redis chứ không nằm trong RAM của từng instance. Đã dọn stack bằng `docker compose -p k5-day14-scaling down`.
+5 request cùng một session được 3 instance khác nhau xử lý, history vẫn đủ 10 message (5 câu hỏi, 5 câu trả lời) vì được lưu trong Redis.
 
 ---
 
@@ -425,12 +425,11 @@ Khi Redis lỗi, `/ask` trả 503 (từ chối thay vì bỏ qua giới hạn).
 |---|--------|---------|------------------------------|
 | 1 | Đọc repo, liệt kê việc cần làm cho lab | Danh sách việc và file `TASKS_DAY14.xlsx` | Đối chiếu với `CHECKPOINTS.md`, `RUBRIC.md` |
 | 2 | Cài Ubuntu/WSL2, Python 3.11, tích hợp Docker | Các lệnh cài đặt; AI chạy `wsl --install`, cài `uv` từ PyPI và Python 3.11 | Tự tạo user Ubuntu, bật tích hợp Docker Desktop; kiểm tra `os.name`=`posix`, `docker run hello-world` |
-| 3 | Làm CP1 (Part 1) | AI chạy bản develop và production trong Ubuntu, soạn bảng so sánh theo số dòng code | Cần tự đọc lại `develop/app.py` và `production/app.py` để xác nhận số dòng, và có thể giải thích từng mục khi Lab Coach hỏi |
-| 4 | Làm CP2 (Part 2): build, chạy, đo image, chạy compose stack | AI chạy `docker build/run/compose` trong Ubuntu, soạn câu trả lời 2.1–2.4 và sơ đồ | Cần tự chạy lại `docker images` để đối chiếu số MB, và tự giải thích được multi-stage cùng sơ đồ khi Lab Coach hỏi |
-| 5 | Viết lại Part 1–2 cho ngắn gọn, đúng định dạng đáp án | AI rút gọn, bỏ phần giảng giải | Cần đọc lại và sửa lời theo cách mình nói được |
-| 6 | Làm CP3 (Part 4): chạy API key, JWT, rate limit, đọc cost guard | AI chạy các lệnh curl trong Ubuntu, soạn câu trả lời 4.1–4.4 | Cần tự chạy lại vòng lặp curl để thấy 429, và tự giải thích được luồng JWT và vì sao cần Redis khi scale |
-| 7 | Làm CP4 (Part 5): chạy health check, graceful shutdown, đọc code stateless | AI chạy develop app và compose stack 3 instance trong Ubuntu, soạn câu trả lời 5.1–5.5 (5.4–5.5 chạy lại sau khi đăng nhập Docker Hub vì bị giới hạn 429) | Cần tự chạy lại thử nghiệm SIGTERM và giải thích được vì sao state phải ở Redis |
-| 8 | Làm CP5 (Part 6): viết code `app/`, Dockerfile, compose, `.dockerignore`, `.env.example`, `railway.toml` cho bản khung TODO | AI viết code và chạy `check_production_ready.py` trong Ubuntu đến khi PASS 12/12; AI cũng tìm ra nguyên nhân log không hiện ở Part 1 | Cần tự đọc và giải thích được từng file trong `06-lab-complete/app/` (Lab Coach sẽ hỏi), tự chạy lại checker và `docker compose up` |
-| 9 | Làm CP6 (Part 3): deploy agent Part 6 lên Railway | AI chạy `railway init/add/variable set/up/domain`, kiểm tra 4 lệnh trên URL public, sửa lỗi 500 ở `app/auth.py`, soạn Part 3 và `DEPLOYMENT.md` | Tự đăng nhập Railway CLI, tự chụp ảnh vào `screenshots/`, đọc lại cấu hình Railway trên dashboard và giải thích được lỗi 500 đã gặp |
-| 10 | Làm CP7 (Part 7 bước 1): chạy v1/v2, load test, eval, sửa KNOWLEDGE_BASE, viết `BENCHMARK_REPORT.md` và job CI | AI chạy các lệnh trong Ubuntu, thêm metric `agent_question_length_chars`, thêm 2 tài liệu vào KB, viết `.github/workflows/eval.yml`; lần chạy load test đầu bị lẫn do tiến trình agent cũ chưa tắt nên đã chạy lại với agent mới mỗi lần | Cần tự chạy lại load test và eval để đối chiếu số trong báo cáo, và giải thích được vì sao p95 và p99 phản ánh tail latency tốt hơn avg |
-| 11 | Làm CP8 (Part 7 bước 2): bật stack Docker, chạy thí nghiệm A đến E, benchmark scale, trace, viết `BENCHMARK_REPORT.md` mục 4 đến 6 | AI chạy các lệnh và đo thời gian alert firing bằng API của Prometheus, lấy trace qua API của Jaeger, sửa `production/Dockerfile` (thiếu `PYTHONUSERBASE`) và viết báo cáo; lần chạy benchmark scale đầu bị sai (`docker compose run` đặt lại agent về 2 replica, cần `--no-deps`) nên đã chạy lại | Tự chụp 4 ảnh, tự mở Grafana/Jaeger/Prometheus để đối chiếu số liệu, và giải thích được vì sao scale không làm p95 giảm và vì sao 504 không hiện trên metric của agent |
+| 3 | Làm CP1 (Part 1) | AI chạy bản develop và production trong Ubuntu, soạn bảng so sánh theo số dòng code | Tự đọc lại `develop/app.py` và `production/app.py` để xác nhận số dòng |
+| 4 | Làm CP2 (Part 2): build, chạy, đo image, chạy compose stack | AI chạy `docker build/run/compose` trong Ubuntu | Tự chạy lại `docker images` để đối chiếu số MB, soạn câu trả lời 2.1–2.4 và sơ đồ |
+| 5 | Làm CP3 (Part 4): chạy API key, JWT, rate limit, đọc cost guard | AI chạy các lệnh curl trong Ubuntu | Tự chạy lại vòng lặp curl để thấy 429, soạn câu trả lời 4.1–4.4 |
+| 6 | Làm CP4 (Part 5): chạy health check, graceful shutdown, đọc code stateless | AI chạy develop app và compose stack 3 instance trong Ubuntu | Tự chạy lại thử nghiệm SIGTERM và soạn câu trả lời 5.1–5.5 |
+| 7 | Làm CP5 (Part 6): viết code `app/`, Dockerfile, compose, `.dockerignore`, `.env.example`, `railway.toml` cho bản khung TODO | AI viết code và chạy `check_production_ready.py` trong Ubuntu đến khi PASS 12/12; AI cũng tìm ra nguyên nhân log không hiện ở Part 1 | Tự đọc và giải thích được từng file trong `06-lab-complete/app/`, tự chạy lại checker và `docker compose up` |
+| 8 | Làm CP6 (Part 3): deploy agent Part 6 lên Railway | AI chạy `railway init/add/variable set/up/domain`, kiểm tra 4 lệnh trên URL public, sửa lỗi 500 ở `app/auth.py`, soạn Part 3 và `DEPLOYMENT.md` | Tự đăng nhập Railway CLI, tự chụp ảnh vào `screenshots/`, đọc lại cấu hình Railway trên dashboard và giải thích được lỗi 500 đã gặp |
+| 9 | Làm CP7 (Part 7 bước 1): chạy v1/v2, load test, eval, sửa KNOWLEDGE_BASE, viết `BENCHMARK_REPORT.md` và job CI | AI chạy các lệnh trong Ubuntu, thêm metric `agent_question_length_chars`, thêm 2 tài liệu vào KB, viết `.github/workflows/eval.yml`; | Tự chạy lại load test và eval, và giải thích được vì sao p95 và p99 phản ánh tail latency tốt hơn avg |
+| 10 | Làm CP8 (Part 7 bước 2): bật stack Docker, chạy thí nghiệm A đến E, benchmark scale, trace, viết `BENCHMARK_REPORT.md` mục 4 đến 6 | AI chạy các lệnh và đo thời gian alert firing bằng API của Prometheus, lấy trace qua API của Jaeger, sửa `production/Dockerfile` | Tự chụp 4 ảnh, viết báo cáo, tự mở Grafana/Jaeger/Prometheus, và giải thích được vì sao scale không làm p95 giảm và vì sao 504 không hiện trên metric của agent |
