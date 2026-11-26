@@ -130,7 +130,85 @@ _(Làm ở CP6)_
 
 ## Part 4: API Security
 
-_(Làm ở CP3)_
+### Exercise 4.1: API key authentication
+
+1. API key được kiểm tra ở `verify_api_key` (`04-api-gateway/develop/app.py` dòng 39–54), gắn vào `/ask` bằng `Depends` (dòng 70).
+2. Thiếu key trả 401, sai key trả 403.
+3. Rotate key: đổi biến môi trường `AGENT_API_KEY` rồi restart app.
+
+```text
+$ curl -s -i -X POST http://localhost:8000/ask -H "Content-Type: application/json" -d '{"question":"Hello"}'
+HTTP/1.1 401 Unauthorized
+{"detail":"Missing API key. Include header: X-API-Key: <your-key>"}
+
+$ curl -s -i -X POST http://localhost:8000/ask -H "X-API-Key: wrong-key" ...
+HTTP/1.1 403 Forbidden
+{"detail":"Invalid API key."}
+
+$ curl -s -i -X POST http://localhost:8000/ask -H "X-API-Key: secret-key-123" ...
+HTTP/1.1 200 OK
+{"question":"Hello","answer":"Đây là câu trả lời từ AI agent (mock). ..."}
+```
+
+### Exercise 4.2: JWT authentication
+
+Luồng: `POST /auth/token` (kiểm tra username/password) → server ký token HS256 chứa `sub`, `role`, `exp` (60 phút) → client gửi `Authorization: Bearer <token>` → `verify_token` kiểm tra chữ ký và hạn dùng (`auth.py`).
+
+| Trường hợp | Kết quả |
+|---|---|
+| Sai mật khẩu | 401 `Invalid credentials` |
+| `/ask` không có token | 401 |
+| `/ask` token sai | 403 `Invalid token.` |
+| `/ask` token hợp lệ | 200 |
+
+```text
+$ curl -s -X POST http://localhost:8000/auth/token -H "Content-Type: application/json" -d '{"username":"student","password":"demo123"}'
+{"access_token":"<MASKED>","token_type":"bearer","expires_in_minutes":60,"hint":"..."}
+
+$ curl -s -i -X POST http://localhost:8000/ask -H "Authorization: Bearer <MASKED>" ...
+HTTP/1.1 200 OK
+{"question":"Explain JWT","answer":"...","usage":{"requests_remaining":9,"budget_remaining_usd":2.1e-05}}
+```
+
+### Exercise 4.3: Rate limiting
+
+- Thuật toán: sliding window (mỗi user một `deque` timestamp trong 60 giây, `rate_limiter.py`).
+- Giới hạn: user 10 request/phút, admin 100 request/phút (dòng 86–87).
+- Admin: không bỏ qua giới hạn, dùng bộ đếm riêng mức cao hơn (`app.py` dòng 141).
+
+Gọi liên tục 20 lần bằng token `student`:
+
+```text
+Request 1: HTTP 200
+...
+Request 9: HTTP 200
+Request 10: HTTP 429
+...
+Request 20: HTTP 429
+
+HTTP/1.1 429 Too Many Requests
+x-ratelimit-limit: 10
+x-ratelimit-remaining: 0
+retry-after: 59
+{"detail":{"error":"Rate limit exceeded","limit":10,"window_seconds":60,"retry_after_seconds":59}}
+```
+
+Request thứ 10 bị chặn vì trước vòng lặp đã có 1 request hợp lệ trong cùng cửa sổ. Token `teacher` (admin) gọi 15 lần đều trả 200.
+
+### Exercise 4.4: Cost guard
+
+Cách làm trong `cost_guard.py`:
+
+1. Mỗi user có bản ghi usage theo ngày, đếm token vào/ra rồi quy ra USD theo giá mỗi 1K token.
+2. Trước khi gọi LLM, `check_budget` trả 402 nếu user dùng từ $1/ngày, trả 503 nếu cả hệ thống dùng từ $10/ngày.
+3. Sau khi gọi, `record_usage` cộng chi phí vào.
+
+```text
+$ curl -s http://localhost:8000/me/usage -H "Authorization: Bearer <MASKED>"
+{"user_id":"student","date":"2026-11-26","requests":10,"input_tokens":40,"output_tokens":292,"cost_usd":0.000181,"budget_usd":1.0,"budget_remaining_usd":0.999819,"budget_used_pct":0.0}
+```
+
+Hạn chế: dữ liệu nằm trong RAM nên mất khi restart và mỗi worker đếm riêng. Cách khắc phục: lưu tổng chi phí trong Redis bằng `INCRBYFLOAT` với key theo ngày và `EXPIRE`.
 
 ## Part 5: Scaling & Reliability
 
@@ -149,3 +227,4 @@ _(Làm ở CP5, dán phần "Checklist Deliverable")_
 | 3 | Làm CP1 (Part 1) | AI chạy bản develop và production trong Ubuntu, soạn bảng so sánh theo số dòng code | Cần tự đọc lại `develop/app.py` và `production/app.py` để xác nhận số dòng, và có thể giải thích từng mục khi Lab Coach hỏi |
 | 4 | Làm CP2 (Part 2): build, chạy, đo image, chạy compose stack | AI chạy `docker build/run/compose` trong Ubuntu, soạn câu trả lời 2.1–2.4 và sơ đồ | Cần tự chạy lại `docker images` để đối chiếu số MB, và tự giải thích được multi-stage cùng sơ đồ khi Lab Coach hỏi |
 | 5 | Viết lại Part 1–2 cho ngắn gọn, đúng định dạng đáp án | AI rút gọn, bỏ phần giảng giải | Cần đọc lại và sửa lời theo cách mình nói được |
+| 6 | Làm CP3 (Part 4): chạy API key, JWT, rate limit, đọc cost guard | AI chạy các lệnh curl trong Ubuntu, soạn câu trả lời 4.1–4.4 | Cần tự chạy lại vòng lặp curl để thấy 429, và tự giải thích được luồng JWT và vì sao cần Redis khi scale |
